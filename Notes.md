@@ -9,40 +9,13 @@ Furthermore, I believe that the MCTS search technique is fundamentally flawed.  
 
 Thus, my idea is to try to train consistent deep networks that will generate the same score from the current position as it will several nodes deeper in the tree.  My hypothesis is that training the network in this way will lead to an agent that tries to walk the line between overplay and slack play.  I believe it will learn by primarily exploring what it thinks is the best moves and accumulating the knowledge of the variations' support and refutations.
 
-### Intended network output
-The AlphaGo agents and the other AIs they have inspired separate the idea of the value of a position and the policy for guiding the search.  Since I am training toward a minimax perspective, I see the two as the same thing: the value of a position is the best possible outcome the agent can achieve from that position.  No move that leads to an inferior outcome affects a position's value.
+### Network saturation
+I have played and reviewed games of Go with MCTS-based AIs and have found as others have that they cannot actually tell a good move from a bad one.  When the winner is guaranteed from a position, the AI calculates such high or low win probabilities for each move that they all seem identical to the search algorithm.  It cannot tell the difference between good endgame that drives toward the best possible score and a slack move that might make the game closer.  For example, Leela Zero and GNU Go will both play unnecessary moves inside their own territory when there are still points to be made on the board.
 
-Thus, my intent is to train a network with just a policy head.  This policy head will be a tensor that has one vector of outputs for each possible move in the game.  This vector should represent the value for playing that move.  Determining the value of a position will just be the maximum move value (which can be negated as it is propagated up a negamax search tree).  Picking the move to play could be as simple as picking the move with the best value, or it could be made more interesting by adding random chance or other out-of-network logic.
+Onitama is (likely) far simpler than Go, so there is a probability that this sort of network saturation is a risk from the very first board position.  If Onitama's game designers are correct, it is impossible to achieve a draw from any position.  This means that a perfect network would predict exactly the winner correctly from the starting board.  So long as the winning player makes no mistakes, the network has no way to differentiate between good play or bad.  This is more likely to affect the player in the losing position.  Putting one's Master in a position in which it can be captured immediately versus playing such that the opponent has to work to win five moves from now would be evaluated the same.
 
-My current plan for my Onitama AI is to have a five-element vector for each move.  The first five values will be softmax-generated values to show the odds of what the game's end result will be:
+This means that learning to score moves based upon the final outcome (or the probability of winning) is not enough to produce masterful play.  The network needs to be trained not just to try to optimize the outcome, but also the path taken to reach that outcome.  This is a challenge.  I need to figure out both what features would indicate masterful play and determine how to use them during the evaluation to guide the search.  These features need to be quantifiable so that the network can generate meaningful values in either the [0, 1] or [-1, 1] range to be useful in equations.
 
-1. Probability that I will win by Way of the Stone (capturing my opponent's Master)
-2. Probability that I will win by Way of the River (capturing my opponent's Dojo with my Master)
-3. Probability that we will draw (not a valid result in the official Onitama rules, but a possibility the network needs to be prepared to handle to prevent infinitely long games)
-4. Probability that opponent will win by Way of the Stone
-5. Probability that opponent will win by Way of the River
-6. Normalized best number of moves before game ends (zero means the game is already over, 1 is some yet undetermined number of moves)
-
-Why am I training it to seek to predict odds of winning when I am so opposed to that concept above?  Onitama is not a game with points; it has a discrete outcome that can be represented via one-hot encoding.  As the network better learns the game, it should approach (though never reach) generating the one-hot encoding of the best possible outcome for each move.  These predictions just happen to be the probability of the move leading to the outcome according to the agent's understanding.  Both strongly predicting the wrong outcome and not being able to predict any outcome strongly indicate that the network has something to learn from the variations following that move.
-
-### How to search the tree
-One of the interesting ideas used by both AlphaGo Zero and Alpha Zero was to only search a limited number of nodes ahead, trying to strike a balance between deeply exploring the best candidate moves and exploring moves to find innovations the heuristic might currently miss.  They did this using a variant of the PUCT algorithm, using the following formula:
-```
-a_t = argmax_a(Q(s, a) + c_puct * P(s, a) * sqrt(sum_b(N(s, b))) / (1 + N(s, a))
-    where a_t is the next action to search,
-    s is the current game state,
-    a is a legal action,
-    Q(s, a) is the expected value of an action a given state s as far as current searching has determined,
-    c_puct is "a constant determining the level of exploration",
-    P(s, a) is the prior probability of selecting action a given state s, and
-    N(s, a) is the number of times action a has been explored for state s
-```
-This formula will not work for my training approach.  Unless `c_puct` is set very low, this algorithm will tend to select moves that it was already likely to select.  The minimax approach means that a promising variation with a newly discovered catastrophic refutation is no longer a promising variation.  It is better to search the next most promising variation or a less explored variation than to spend more time on the current one.
-
-I currently plan to use something like the following equation:
-```
-a_t = argmax_a(Q(s, a) / (1 + N(s, a))
-    where everything is the same as above, except
-    Q(s, a) is the minimax outcome determined by the search thus far
-```
-*TODO: Figure out how to use the length of the game inside `Q(s, a)`*
+Here are my thoughts for features thus far:
+1. **Game length**.  The thought experiment above shows that one way a move can be classified as a blunder if it makes the game shorter.  I can think of several counterexamples where the game's length might not change regardless of whether a human would consider a move good or not, so this is not a hard and fast rule.  However, imperfect players are more likely to make mistakes if the game is longer than shorter, so trying to make the game longer when losing or shorter when winning is a step toward efficient play.
+2. **Material advantage, excluding Masters**.  If there are two ways to win that will take the same number of moves, but one of them leads to capturing more Students than another, I think it might be argued that it is a better variation.  I exclude Masters from the material advantage because that might otherwise train the AI to prefer Way of the Stone victories to Way of the River, when neither is inherently better than the other.
